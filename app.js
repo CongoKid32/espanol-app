@@ -1,5 +1,11 @@
 {
-const C = window.COURSE;
+const ALL = { es: window.COURSE, sv: window.COURSE_SV };
+const LKEY = "langapp-course";
+let cur = "es";
+try { cur = localStorage.getItem(LKEY) || (JSON.parse(localStorage.getItem(ALL.es.T.key) || "{}").lang === "sv" ? "sv" : "es"); } catch (e) {}
+if (window.claude?.hot?.data?.cur) cur = window.claude.hot.data.cur;
+if (!ALL[cur]) cur = "es";
+let C = ALL[cur], T = C.T, PH = C.PHOTOS || {};
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -8,13 +14,15 @@ const day = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1)
 const dayNum = s => { const [y, m, d] = s.split("-").map(Number); return Math.round(new Date(y, m - 1, d).getTime() / 864e5); };
 const unitOf = id => C.UNITS.find(u => u.id === id);
 const SKILLS = [
-  { id: "vocab", name: "Vocabulary", es: "Vocabulario", sub: "Flashcards, recall, match", col: "#b0102b" },
-  { id: "grammar", name: "Grammar", es: "Gramática", sub: "Conjugate in sentences", col: "#1f4fa3" },
-  { id: "listening", name: "Listening", es: "Escuchar", sub: "Hear, type, speak back", col: "#2e9e4f" },
-  { id: "reading", name: "Reading", es: "Leer", sub: "Stories and real texts", col: "#f2a81d" },
-  { id: "writing", name: "Writing", es: "Escribir", sub: "Marked by Claude", col: "#7a3fb0" },
-  { id: "real", name: "Real life", es: "La vida real", sub: "Conversations in Madrid", col: "#d8232a" }
+  { id: "vocab", name: "Vocabulary", sub: "Flashcards, recall, match", col: "#b0102b" },
+  { id: "grammar", name: "Grammar", sub: "Verbs inside sentences", col: "#1f4fa3" },
+  { id: "listening", name: "Listening", sub: "Hear, type, speak back", col: "#2e9e4f" },
+  { id: "reading", name: "Reading", sub: "Stories and real texts", col: "#f2a81d" },
+  { id: "writing", name: "Writing", sub: "Marked by Claude", col: "#7a3fb0" },
+  { id: "real", name: "Real life", sub: "", col: "#d8232a" }
 ];
+const skillNames = () => SKILLS.forEach(s => { s.es = T.skills[s.id]; if (s.id === "real") s.sub = T.realSub; });
+skillNames();
 const ICON = {
   vocab: '<svg viewBox="0 0 32 32"><rect x="4" y="7" width="18" height="22" rx="3" fill="currentColor" opacity=".35"/><rect x="9" y="3" width="19" height="22" rx="3" fill="currentColor"/><path d="M14 11h9M14 15h9M14 19h5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>',
   grammar: '<svg viewBox="0 0 32 32"><rect x="3" y="5" width="8" height="22" rx="2" fill="currentColor" opacity=".4"/><rect x="12" y="5" width="8" height="22" rx="2" fill="currentColor"/><rect x="21" y="5" width="8" height="22" rx="2" fill="currentColor" opacity=".4"/><path d="M16 10v12" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>',
@@ -40,16 +48,16 @@ const caps = {};
 const cap = n => caps[n] ??= (window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null));
 
 /* ---------- state ---------- */
-const KEY = "espanol-madrid-v1";
 const fresh = () => ({ v: 1, xp: 0, streak: { n: 0, last: "" }, daily: { d: "", xp: 0 }, goal: 50, srs: {}, done: {}, tests: {}, rate: 1, updated: 0 });
 let S = fresh();
-try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
-if (window.claude?.hot?.data?.S) S = Object.assign(fresh(), window.claude.hot.data.S);
-window.claude?.hot?.snapshot?.(() => ({ S }));
-let dbDoc = null, saveT = null, saving = false, cloud = "local";
+function loadState() { S = fresh(); try { const raw = localStorage.getItem(T.key); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {} }
+loadState();
+if (window.claude?.hot?.data?.S && window.claude.hot.data.cur === cur) S = Object.assign(fresh(), window.claude.hot.data.S);
+window.claude?.hot?.snapshot?.(() => ({ S, cur }));
+let dbDoc = null, saveT = null, saving = false, cloud = "local", dbH = null;
 function save() {
   S.updated = Date.now();
-  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  try { localStorage.setItem(T.key, JSON.stringify(S)); } catch (e) {}
   clearTimeout(saveT); saveT = setTimeout(pushCloud, 1500);
 }
 async function pushCloud() {
@@ -58,20 +66,31 @@ async function pushCloud() {
   try { await dbDoc.set({ state: JSON.stringify(S) }); cloud = "synced"; } catch (e) { cloud = "local"; }
   saving = false;
 }
-(async () => {
-  const db = await cap("db"); const user = await cap("user");
-  if (!db || !user) return;
+/* Each language keeps its own progress: on this device and, inside Claude, in your account */
+async function connectCloud() {
+  dbDoc = null; cloud = "local";
+  const want = cur;
   try {
-    const id = await user.id(); if (!id) return;
-    dbDoc = db.collection("data/users/" + id).doc("progress");
-    const snap = await dbDoc.get();
+    if (!dbH) { const db = await cap("db"), user = await cap("user"); if (!db || !user) return; const id = await user.id(); if (!id) return; dbH = { db, id }; }
+    const doc = dbH.db.collection("data/users/" + dbH.id).doc(T.doc);
+    const snap = await doc.get();
+    if (want !== cur) return;
+    dbDoc = doc;
     if (snap.exists) {
       const remote = JSON.parse(snap.data().state || "{}");
-      if ((remote.updated || 0) > (S.updated || 0)) { S = Object.assign(fresh(), remote); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} render(); }
+      if ((remote.updated || 0) > (S.updated || 0)) { S = Object.assign(fresh(), remote); try { localStorage.setItem(T.key, JSON.stringify(S)); } catch (e) {} render(); }
     }
     cloud = "synced"; if (S.updated) pushCloud();
   } catch (e) { dbDoc = null; }
-})();
+}
+connectCloud();
+function switchCourse(id) {
+  if (!ALL[id] || id === cur) return;
+  if (saveT) { clearTimeout(saveT); saveT = null; pushCloud(); }
+  cur = id; C = ALL[id]; T = C.T; PH = C.PHOTOS || {};
+  try { localStorage.setItem(LKEY, id); } catch (e) {}
+  skillNames(); loadState(); findVoice(); connectCloud();
+}
 
 /* ---------- spaced repetition (Leitner boxes with expanding intervals, like Babbel's 1-4-7-14-60 days) ---------- */
 const IV = [0, 1, 3, 7, 14, 30, 60];
@@ -100,7 +119,7 @@ function addXP(n) {
 
 /* ---------- text comparison ---------- */
 const strip = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
-const norm = s => String(s).toLowerCase().replace(/[¿?¡!.,;:«»"()…]/g, " ").replace(/\s+/g, " ").trim();
+const norm = s => String(s).toLowerCase().replace(/[¿?¡!.,;:«»"“”()…–]/g, " ").replace(/\s+/g, " ").trim();
 function lev(a, b) { const m = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { let p = m[0]; m[0] = i; for (let j = 1; j <= b.length; j++) { const t = m[j]; m[j] = Math.min(m[j] + 1, m[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return m[b.length]; }
 function check(input, answers) {
   const x = norm(input); if (!x) return { ok: false, close: false };
@@ -112,21 +131,21 @@ function check(input, answers) {
 
 /* ---------- speech ----------
    Recorded clips play through one shared <audio> element, started straight from the tap (iPhone needs that).
-   Text that has no clip (Claude's replies) uses the Claude voice, else the phone's own Spanish voice. */
-const AUD = window.AUDIO || {};
+   Text that has no clip (Claude's replies) uses the Claude voice, else the phone's own voice for the language. */
+const AUDS = { es: window.AUDIO || {}, sv: window.AUDIO_SV || {} };
 const player = new Audio(); player.preload = "auto";
 let ttsCap = null; cap("tts").then(t => ttsCap = t);
 let voiceEs = null, seq = [], seqSlow = false;
-function findVoice() { try { const vs = speechSynthesis.getVoices(); voiceEs = vs.find(v => v.lang === "es-ES") || vs.find(v => v.lang?.startsWith("es")) || null; } catch (e) {} }
+function findVoice() { try { const vs = speechSynthesis.getVoices(), V = T.voice; voiceEs = vs.find(v => v.lang === V || v.lang === V.replace("-", "_")) || vs.find(v => v.lang?.startsWith(V.slice(0, 2))) || null; } catch (e) {} }
 try { findVoice(); speechSynthesis.onvoiceschanged = findVoice; } catch (e) {}
-const clip = t => AUD[String(t).trim()];
+const clip = t => { const A = AUDS[cur] || {}; t = String(t).trim(); return A[t] || A[t.charAt(0).toLowerCase() + t.slice(1)] || A[t.charAt(0).toUpperCase() + t.slice(1)]; };
 function synth(text, rate) {
-  if (ttsCap) { ttsCap.speak(text, { language: "es-ES", rate: Math.max(0.7, Math.min(1.5, rate)) }).catch(() => phoneVoice(text, rate)); return; }
+  if (ttsCap) { ttsCap.speak(text, { language: T.voice, rate: Math.max(0.7, Math.min(1.5, rate)) }).catch(() => phoneVoice(text, rate)); return; }
   phoneVoice(text, rate);
 }
 function phoneVoice(text, rate) {
-  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = "es-ES"; if (voiceEs) u.voice = voiceEs; u.rate = rate * 0.95; speechSynthesis.speak(u); }
-  catch (e) { toast("No Spanish voice is available on this device."); }
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = T.voice; if (voiceEs) u.voice = voiceEs; u.rate = rate * 0.95; speechSynthesis.speak(u); }
+  catch (e) { toast(`No ${T.lang} voice is available on this device.`); }
 }
 function playNext() {
   const t = seq.shift(); if (t == null) return;
@@ -142,16 +161,15 @@ function sayLines(lines) { say(lines.map(l => l[1]).join("\n")); }
 const sayBtns = (text, sm) => `<button class="say${sm ? " sm" : ""}" data-say="${esc(text)}" aria-label="Play audio">${ICON.speaker}</button>` + (sm ? "" : ` <button class="say slow" data-say="${esc(text)}" data-slow="1" aria-label="Play slowly">${ICON.turtle}</button>`);
 document.addEventListener("click", e => { const b = e.target.closest("[data-say]"); if (b) { e.preventDefault(); say(b.dataset.say, !!b.dataset.slow); } });
 
-/* ---------- photos and Madrid theme pieces ---------- */
-const PH = window.PHOTOS || {};
+/* ---------- photos and city theme pieces ---------- */
 const photo = (k, cls, alt) => PH[k] ? `<div class="photo ${cls || ""}"><img src="${PH[k].src}" alt="${esc(alt || PH[k].t)}" loading="lazy" onerror="this.parentNode.style.display='none'"><span class="cap">${esc(PH[k].t)}</span></div>` : "";
 const plaque = (t, sub) => `<span class="plaque">${sub ? `<small>${esc(sub)}</small>` : ""}${esc(t)}</span>`;
 function wordTiles(words, id) {
-  const g = w => /^(el|los) /.test(w.es) ? "#1f4fa3" : /^(la|las) /.test(w.es) ? "#c8102e" : "#f2a81d";
-  return `<div class="wwrap azul" id="${id}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="plaque" style="font-size:20px">Palabras</span><span style="flex:1"></span>
+  const g = w => (T.gender.find(([re]) => re.test(w.es)) || [0, T.other[0]])[1];
+  return `<div class="wwrap azul" id="${id}"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="plaque" style="font-size:20px">${esc(T.words)}</span><span style="flex:1"></span>
    <button class="btn ghost" style="min-height:40px;padding:6px 12px;font-size:14px" data-quiz="${id}">Hide English</button></div>
-   <div class="legend" style="background:#fdfcf8;border-radius:8px;padding:6px 10px"><span style="--g:#1f4fa3">el (masculine)</span><span style="--g:#c8102e">la (feminine)</span><span style="--g:#f2a81d">phrase or verb</span></div>
-   <div class="wgrid">${words.map(w => `<button class="wt" style="--g:${g(w)}" data-wt="${esc(w.es)}">${known(w.id) ? '<span class="k">⭐</span>' : ""}<span class="e" aria-hidden="true">${(window.EMO || {})[w.es] || "🔤"}</span><b>${esc(w.es)}</b><i>${esc(w.en)}</i></button>`).join("")}</div>
+   <div class="legend" style="background:#fdfcf8;border-radius:8px;padding:6px 10px">${[...T.gender, [0, ...T.other]].map(([, c, l]) => `<span style="--g:${c}">${esc(l)}</span>`).join("")}</div>
+   <div class="wgrid">${words.map(w => `<button class="wt" style="--g:${g(w)}" data-wt="${esc(w.es)}">${known(w.id) ? '<span class="k">⭐</span>' : ""}<span class="e" aria-hidden="true">${(C.EMO || {})[w.es] || "🔤"}</span><b>${esc(w.es)}</b><i>${esc(w.en)}</i></button>`).join("")}</div>
    <p class="note" style="background:#fdfcf8;border-radius:8px;padding:6px 10px;margin:10px 0 0;color:#3b3533">Tap a tile to hear it. With English hidden, say the meaning, then tap to check. ⭐ = you know it.</p></div>`;
 }
 document.addEventListener("click", e => {
@@ -176,17 +194,21 @@ function top() {
 const TABS = [["home", "Metro"], ["practise", "Practise"], ["progress", "Progress"], ["levels", "Levels"], ["lang", "Language"]];
 const LANGS = [
   { id: "es", name: "Español", en: "Spanish", flag: "🇪🇸", where: "Around Spain: Madrid to the Canaries", ready: true },
-  { id: "sv", name: "Svenska", en: "Swedish", flag: "🇸🇪", where: "Across Sweden: Stockholm to Lapland", ready: false }
+  { id: "sv", name: "Svenska", en: "Swedish", flag: "🇸🇪", where: "Across Sweden: Stockholm to Lapland", ready: true }
 ];
+const LOGO = {
+  es: '<svg class="rombo" viewBox="0 0 30 22" aria-hidden="true"><path d="M15 1 29 11 15 21 1 11Z" fill="#b0102b"/><rect x="5" y="8.5" width="20" height="5" fill="#1f4fa3"/></svg>',
+  sv: '<svg class="rombo" viewBox="0 0 30 22" aria-hidden="true"><rect x="1" y="2" width="28" height="18" rx="3" fill="#006aa7"/><rect x="9" y="2" width="5" height="18" fill="#fecc00"/><rect x="1" y="8.5" width="28" height="5" fill="#fecc00"/></svg>'
+};
 function route() { const h = location.hash.slice(1); return TABS.some(t => t[0] === h) ? h : "home"; }
 function render() {
   top();
   const r = route();
-  const L = LANGS.find(x => x.id === (S.lang || "es")) || LANGS[0];
-  document.documentElement.dataset.course = L.id;
-  $(".logo").lastChild.textContent = L.id === "sv" ? "Svenska · Stockholm" : "Español · Madrid";
-  $("#tabs").innerHTML = TABS.map(([id, l]) => `<a class="tab" href="#${id}" ${r === id ? 'aria-current="page"' : ""}>${id === "lang" ? `<span class="fl">${L.flag}</span>` : ICON[id]}${l}</a>`).join("");
-  $("#view").innerHTML = (L.id === "sv" && r !== "lang" ? viewSv : ({ home: viewHome, practise: viewPractise, progress: viewProgress, levels: viewLevels, lang: viewLang })[r])();
+  const L = LANGS.find(x => x.id === cur) || LANGS[0];
+  document.documentElement.dataset.course = L.id; document.documentElement.lang = L.id;
+  $(".logo").innerHTML = LOGO[L.id] + esc(T.logo);
+  $("#tabs").innerHTML = TABS.map(([id, l]) => `<a class="tab" href="#${id}" ${r === id ? 'aria-current="page"' : ""}>${id === "lang" ? `<span class="fl">${L.flag}</span>` : ICON[id]}${id === "home" ? T.homeTab || l : l}</a>`).join("");
+  $("#view").innerHTML = ({ home: viewHome, practise: viewPractise, progress: viewProgress, levels: viewLevels, lang: viewLang })[r]();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", render);
@@ -230,19 +252,19 @@ function viewHome() {
       ${PH[u.id] ? `<span class="thumb"><img src="${PH[u.id].src}" alt="${esc(PH[u.id].t)}" loading="lazy"></span>` : `<span class="go" aria-hidden="true">›</span>`}</button>`;
   }).join("");
   const tested = SKILLS.filter(s => passed(s.id)).length;
-  return `${PH.hero ? `<div class="photo heroP"><img src="${PH.hero.src}" alt="Puerta de Alcalá, Madrid"><span class="cap">${esc(PH.hero.t)}</span>${plaque("Nivel 1 · Madrid", "A1.1 · Línea 1")}</div>` : `<div class="sky">${skyline()}</div>`}
-  <div class="flag" role="img" aria-label="The seven stars of the Madrid flag"></div>
-  <div class="hero"><h1>¡Bienvenido a Madrid!</h1><p class="sub">Your first stop on the Spanish line: four stations, six skills, one unlock test each.</p></div>
+  return `${PH.hero ? `<div class="photo heroP"><img src="${PH.hero.src}" alt="${esc(T.heroAlt)}"><span class="cap">${esc(PH.hero.t)}</span>${plaque(T.plaque[0], T.plaque[1])}</div>` : `<div class="sky">${skyline()}</div>`}
+  <div class="flag" role="img" aria-label="${esc(T.flagLabel)}"></div>
+  <div class="hero"><h1>${esc(T.welcome)}</h1><p class="sub">${esc(T.welcomeSub)}</p></div>
   <div class="ring"><svg viewBox="0 0 58 58"><circle cx="29" cy="29" r="${R}" fill="none" stroke="var(--card2)" stroke-width="8"/><circle cx="29" cy="29" r="${R}" fill="none" stroke="var(--red2)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - g)}" transform="rotate(-90 29 29)"/></svg>
    <div style="flex:1"><b>${S.daily.d === day() ? S.daily.xp : 0} / ${S.goal} XP today</b><small>${due ? due + " words and verb forms due for review" : "Nothing due for review. Learn something new!"}</small></div>
    ${due ? `<button class="btn blue" data-act="review">Review</button>` : ""}</div>
-  <section class="sec"><h2>Línea 1: your stations</h2><div class="line" style="--c1:${C.UNITS[0].line};--c4:${C.UNITS[3].line}">${st}</div></section>
-  <section class="sec"><div class="unlock trenc"><div class="uin">
-   <h2 style="display:flex;align-items:center;gap:10px"><span class="lk">${allPassed() ? ICON.unlock : ICON.lock}</span>Unlock Barcelona</h2>
+  <section class="sec"><h2>${esc(T.line)}</h2><div class="line" style="--c1:${C.UNITS[0].line};--c4:${C.UNITS[3].line}">${st}</div></section>
+  <section class="sec"><div class="unlock ${cur === "sv" ? "hamn" : "trenc"}"><div class="uin">
+   <h2 style="display:flex;align-items:center;gap:10px"><span class="lk">${allPassed() ? ICON.unlock : ICON.lock}</span>Unlock ${esc(T.next)}</h2>
    <p>Pass the final test in all six skills to unlock Level 2. You need 70% overall and at least half marks on the answers you type or say.</p>
    <div class="row" style="background:none;padding:0"><div style="flex:1"><b>${tested} of 6 skill tests passed</b><div class="bar" style="--c:var(--yel)"><i style="width:${tested / 6 * 100}%"></i></div></div><a class="btn ghost" href="#practise">Tests</a></div>
-   <button class="btn wide" data-act="bcn" style="margin-top:14px;background:#1d6fb8;box-shadow:0 4px 0 #0d3f6e">${ICON.unlock.replace("<svg", '<svg width="22" height="22" style="color:#fff"')} Sneak preview: open Barcelona</button>
-   <p class="note" style="margin:8px 0 0">One-time preview for you. Level 2 stays locked for real progress until the tests are passed.</p></div></div>
+   ${T.preview ? `<button class="btn wide" data-act="bcn" style="margin-top:14px;background:#1d6fb8;box-shadow:0 4px 0 #0d3f6e">${ICON.unlock.replace("<svg", '<svg width="22" height="22" style="color:#fff"')} Sneak preview: open Barcelona</button>
+   <p class="note" style="margin:8px 0 0">One-time preview for you. Level 2 stays locked for real progress until the tests are passed.</p>` : ""}</div></div>
   </section>`;
 }
 
@@ -256,11 +278,11 @@ function viewPractise() {
 function viewProgress() {
   const words = C.WORDS.length, kn = C.WORDS.filter(w => known(w.id)).length, seen = C.WORDS.filter(w => srs(w.id)).length;
   const vs = Object.keys(C.VERBS);
-  const heat = vs.map(v => `<span>${v}</span>` + C.VERBS[v].f.map((f, p) => { const it = srs("c:" + v + ":" + p); const b = it ? it.b : -1; return `<i title="${esc(f)}" style="background:${b < 0 ? "var(--card2)" : `color-mix(in srgb,var(--blue) ${25 + b * 12}%,var(--bg))`}"></i>`; }).join("")).join("");
+  const heat = vs.map(v => `<span>${v}</span>` + C.VERBS[v].f.map((f, p) => { if (f === "—") return `<i style="background:none"></i>`; const it = srs("c:" + v + ":" + p); const b = it ? it.b : -1; return `<i title="${esc(f)}" style="background:${b < 0 ? "var(--card2)" : `color-mix(in srgb,var(--blue) ${25 + b * 12}%,var(--bg))`}"></i>`; }).join("")).join("");
   return `<section class="sec"><h1 style="margin-top:8px">Your progress</h1>
   <div class="stats" style="margin-top:14px"><div class="stat"><b>${S.xp}</b><small>total XP</small></div><div class="stat"><b>${S.streak.n}</b><small>day streak</small></div><div class="stat"><b>${kn}</b><small>of ${words} words known</small></div></div>
   <h2 style="margin:22px 0 6px">Verb forms</h2><p class="note">Each square is one verb form. Darker means it is sticking. Practise grammar to fill the grid.</p>
-  <div class="heat"><span></span>${C.PERSONS.map(p => `<em>${["yo", "tú", "él", "nos.", "vos.", "ellos"][C.PERSONS.indexOf(p)]}</em>`).join("")}${heat}</div>
+  <div class="heat" style="grid-template-columns:5.5em repeat(${C.PERSONS.length},minmax(0,1fr))"><span></span>${T.heat.map(p => `<em>${esc(p)}</em>`).join("")}${heat}</div>
   <h2 style="margin:22px 0 6px">Words</h2>
   <div class="bar" style="height:14px;--c:var(--ok)"><i style="width:${kn / words * 100}%"></i></div><p class="note">${seen} seen, ${kn} known (reviewed correctly over several days).</p>
   <h2 style="margin:22px 0 10px">Skill tests</h2>
@@ -272,19 +294,20 @@ function viewProgress() {
   <div class="seg" id="rate">${[[0.8, "Slower"], [1, "Normal"], [1.15, "Faster"]].map(([r, l]) => `<button data-rate="${r}" aria-pressed="${S.rate === r}">${l}</button>`).join("")}</div>
   <p class="note">${cloud === "synced" ? "Progress is saved to your Claude account, so it follows you between devices." : "Progress is saved on this device. Use backup below to move it."}</p>
   <details><summary>Backup and restore</summary><p class="note">Copy this code somewhere safe. Paste it back here to restore.</p>
-   <textarea class="inp" id="bk" style="min-height:90px;font-size:13px">${esc(JSON.stringify(S))}</textarea>
+   <p class="note">This code holds your ${esc(LANGS.find(l => l.id === cur).name)} progress.</p><textarea class="inp" id="bk" style="min-height:90px;font-size:13px">${esc(JSON.stringify(S))}</textarea>
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn ghost" data-act="copybk">Copy</button><button class="btn ghost" data-act="restore">Restore from pasted code</button><button class="btn ghost" data-act="reset">Start over</button></div></details>
   </section>`;
 }
 
 function viewLevels() {
-  const es = C.LEVELS.es.map(l => { const open = l.n === 1 || (l.n === 2 && allPassed()), pv = l.n === 2 && !open; return `<div class="lv ${open || pv ? "" : "lock"}" ${l.n === 2 ? 'data-act="bcn" role="button" tabindex="0" style="cursor:pointer"' : ""}><span class="n">${open || pv ? l.n : ICON.lock.replace("<svg", '<svg width="20" height="20"')}</span><div><b>${esc(l.city)}</b> <small class="note">${l.cefr}${pv ? " · preview open" : ""}</small><br><small class="note">${esc(l.theme)}</small></div></div>`; }).join("");
-  const sv = C.LEVELS.sv.map(l => `<div class="lv lock sv"><span class="n">${l.n}</span><div><b>${esc(l.city)}</b> <small class="note">${l.cefr}</small><br><small class="note">${esc(l.theme)}</small></div></div>`).join("");
+  const lv = (l, id, open, pv) => `<div class="lv ${id} ${open || pv ? "" : "lock"}" ${pv ? 'data-act="bcn" role="button" tabindex="0" style="cursor:pointer"' : ""}><span class="n">${open || pv ? l.n : ICON.lock.replace("<svg", '<svg width="20" height="20"')}</span><div><b>${esc(l.city)}</b> <small class="note">${l.cefr}${pv ? " · preview open" : ""}</small><br><small class="note">${esc(l.theme)}</small></div></div>`;
+  const L = LANGS.find(l => l.id === cur), others = LANGS.filter(l => l.id !== cur && C.LEVELS[l.id]);
+  const mine = C.LEVELS[cur].map(l => { const open = l.n === 1 || (l.n === 2 && allPassed()); return lv(l, cur, open, T.preview && l.n === 2 && !open); }).join("");
   return `<section class="sec"><h1 style="margin-top:8px">Levels</h1><p class="note">Each level is a new city with its own theme. Pass all six skill tests to move on.</p>
-  <h2 style="margin:18px 0 10px">Español: around Spain</h2>${es}
-  <h2 style="margin:22px 0 10px">Svenska: across Sweden</h2><p class="note">The Swedish course gets its own blue-and-yellow theme. It's next after the Spanish levels are tested.</p>${sv}
-  ${photo("sign", "", "A tiled Madrid street sign")}
-  <details class="credits"><summary>Photo and voice credits</summary><p class="note">Photos from Wikimedia Commons, used under their free licences:</p>${Object.values(PH).map(p => `<p><b>${esc(p.t)}</b>: ${esc(p.by)}, ${esc(p.lic)}. <a href="${esc(p.url)}">Source</a></p>`).join("")}<p class="note">Spanish audio recorded with the open-source Kokoro voice model (Apache 2.0). Stories, dialogues and menus were written for this app.</p></details></section>`;
+  <h2 style="margin:18px 0 10px">${esc(L.name)}: ${esc(L.where)}</h2>${mine}
+  ${others.map(o => `<h2 style="margin:22px 0 10px">${esc(o.name)}: ${esc(o.where)}</h2><p class="note">Switch in the Language tab. Each language keeps its own progress.</p>${C.LEVELS[o.id].map(l => lv(l, o.id, l.n === 1, false)).join("")}`).join("")}
+  ${photo("sign")}
+  <details class="credits"><summary>Photo and voice credits</summary><p class="note">Photos from Wikimedia Commons, used under their free licences:</p>${Object.values(PH).map(p => `<p><b>${esc(p.t)}</b>: ${esc(p.by)}, ${esc(p.lic)}. <a href="${esc(p.url)}">Source</a></p>`).join("")}<p class="note">${esc(T.voiceCredit)} Stories, dialogues and menus were written for this app.</p></details></section>`;
 }
 
 /* ---------- Barcelona preview (Level 2) ---------- */
@@ -306,21 +329,11 @@ function bcnPreview() {
 
 /* ---------- language switch ---------- */
 function viewLang() {
-  const cur = S.lang || "es";
   return `<section class="sec"><h1 style="margin-top:8px">Language</h1><p class="note">Choose the language you're learning. Each one has its own country theme, levels and progress.</p>
   <div class="list" style="margin-top:14px">${LANGS.map(l => `<button class="lrow ${l.id}" data-lang="${l.id}" aria-pressed="${cur === l.id}">
     <span class="lf">${l.flag}</span><span style="flex:1;text-align:left"><b>${esc(l.name)}</b><small>${esc(l.en)} · ${esc(l.where)}</small>${l.ready ? "" : `<small><b>Preview</b>: lessons being written</small>`}</span>
     <span class="tick">${cur === l.id ? "✓" : ""}</span></button>`).join("")}
    <div class="lrow add"><span class="lf">＋</span><span style="flex:1"><b>Add another language</b><small>Ask Claude in your project chat, for example "add French". It will appear here with its own theme.</small></span></div></div></section>`;
-}
-function viewSv() {
-  const lv = C.LEVELS.sv.map(l => `<div class="lv sv ${l.n === 1 ? "" : "lock"}"><span class="n">${l.n === 1 ? l.n : ICON.lock.replace("<svg", '<svg width="20" height="20"')}</span><div><b>${esc(l.city)}</b> <small class="note">${l.cefr}</small><br><small class="note">${esc(l.theme)}</small></div></div>`).join("");
-  return `<div class="svhero"><svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="400" height="220" fill="#006aa7"/><rect x="110" width="44" height="220" fill="#fecc00"/><rect y="88" width="400" height="44" fill="#fecc00"/>
-   <g transform="translate(250 40)"><path d="M20 70 30 20 50 10 70 18 100 18 112 30 108 44 92 44 90 70 80 70 80 50 40 50 36 70 26 70Z" fill="#c8102e" stroke="#fff" stroke-width="3"/><path d="M38 28c8 6 22 6 30 0M44 38h28" stroke="#fecc00" stroke-width="3" fill="none"/><circle cx="96" cy="26" r="3" fill="#fff"/></g></svg>
-   <span class="plaque" style="position:absolute;left:16px;bottom:16px;font-family:Archivo,sans-serif;border-color:#006aa7;box-shadow:0 0 0 3px #fff,0 0 0 6px #006aa7"><small style="color:#006aa7">Nivå 1 · A1.1</small>Hej, Stockholm!</span></div>
-   <div class="hero"><h1>Svenska is coming next</h1><p class="sub">The Swedish course gets its own blue-and-yellow theme, a Dala horse, fika and six levels across Sweden. Lessons are being written after the Spanish levels.</p></div>
-   <section class="sec"><h2 style="margin-bottom:10px">Your route across Sweden</h2>${lv}
-   <button class="btn wide" data-lang="es" style="margin-top:14px">Back to Español</button></section>`;
 }
 
 /* ---------- overlay ---------- */
@@ -336,7 +349,7 @@ function close() { ov.classList.remove("on"); ov.innerHTML = ""; document.body.s
 function unitMenu(uid) {
   const u = unitOf(uid);
   const lab = { vocab: "Learn the words", grammar: "Verbs in sentences", listening: "Listen and repeat", reading: "Read the story", real: "Real-life conversation", writing: "Write and get marked" };
-  open(u.name, `${PH[uid] ? `<div class="photo headP"><img src="${PH[uid].src}" alt="${esc(PH[uid].t)}"><span class="cap">${esc(PH[uid].t)}</span>${plaque(u.name, "Estación " + u.n)}</div><div class="flag" style="margin:0 -16px 12px"></div>` : `<h2>${esc(u.name)}</h2>`}<p class="note"><b>${esc(u.en)}</b> · ${esc(u.focus)}</p>
+  open(u.name, `${PH[uid] ? `<div class="photo headP"><img src="${PH[uid].src}" alt="${esc(PH[uid].t)}"><span class="cap">${esc(PH[uid].t)}</span>${plaque(u.name, T.station + " " + u.n)}</div><div class="flag" style="margin:0 -16px 12px"></div>` : `<h2>${esc(u.name)}</h2>`}<p class="note"><b>${esc(u.en)}</b> · ${esc(u.focus)}</p>
    <div class="list" style="margin-top:14px">${ACTS.map(a => { const s = SKILLS.find(x => x.id === a); return `<button class="row" data-run="${a}" data-u="${uid}" style="color:${s.col}">${ICON[a].replace("<svg", '<svg width="30" height="30"')}<div style="color:var(--ink)"><b>${lab[a]}</b><small>${s.name}</small></div><span class="go">${S.done[uid + ":" + a] ? "✓" : "›"}</span></button>`; }).join("")}</div>
    ${wordTiles(C.WORDS.filter(w => w.unit === uid), "wt-" + uid)}`);
 }
@@ -345,31 +358,34 @@ function skillMenu(sk) {
   const units = C.UNITS.map(u => `<button class="row" data-run="${sk}" data-u="${u.id}"><div><b>${esc(u.name)}</b><small>${esc(u.en)}</small></div><span class="go">${S.done[u.id + ":" + sk] ? "✓" : "›"}</span></button>`).join("");
   const extra = {
     vocab: `<button class="row" data-act="wall"><div><b>Word wall</b><small>Every word as a tile: tap, hear, hide the English</small></div><span class="go">›</span></button><button class="row" data-act="flash"><div><b>Flashcards</b><small>Flip, then rate how well you knew it</small></div><span class="go">›</span></button><button class="row" data-act="match"><div><b>Quick match</b><small>Tap the pairs against the clock</small></div><span class="go">›</span></button><button class="row" data-act="review"><div><b>Review due words</b><small>${dueItems().length} due today</small></div><span class="go">›</span></button>`,
-    grammar: `<button class="row" data-act="tables"><div><b>Verb tables</b><small>All ten verbs, tap to hear</small></div><span class="go">›</span></button>`,
+    grammar: `<button class="row" data-act="tables"><div><b>Verb tables</b><small>All ${Object.keys(C.VERBS).length} verbs, tap to hear</small></div><span class="go">›</span></button>`,
     listening: `<button class="row" data-act="dlg"><div><b>Listen to conversations</b><small>Four dialogues with questions</small></div><span class="go">›</span></button><button class="row" data-act="shadow"><div><b>Speak it back</b><small>Hear a line, then say it</small></div><span class="go">›</span></button>`,
-    real: `<button class="row" data-act="chat"><div><b>Free chat with a madrileño</b><small>Claude plays a local and corrects you</small></div><span class="go">›</span></button>`,
+    real: `<button class="row" data-act="chat"><div><b>${esc(T.chat.btn)}</b><small>Claude plays a local and corrects you</small></div><span class="go">›</span></button>`,
     reading: "", writing: ""
   }[sk];
   open(s.name, `${PH[sk] ? `<div class="photo headP"><img src="${PH[sk].src}" alt="${esc(PH[sk].t)}"><span class="cap">${esc(PH[sk].t)}</span>${plaque(s.es, s.name)}</div><div class="flag" style="margin:0 -16px 12px"></div>` : `<h2 style="color:${s.col}">${s.name}</h2>`}<p class="note">${s.sub}</p>
    <div class="list" style="margin:14px 0">${extra}</div><h3 style="margin:16px 0 10px">By station</h3><div class="list">${units}</div>
-   <div class="tip" style="margin-top:18px;border:3px solid ${s.col}"><h3>Level 1 final test</h3><p class="note">${testDesc[sk]}</p>${S.tests[sk] ? `<p><b>Best: ${S.tests[sk].best}%</b>${S.tests[sk].passed ? " · Passed" : ""}</p>` : ""}<button class="btn wide" data-test="${sk}">${passed(sk) ? "Retake test" : "Take the test"}</button></div>`);
+   <div class="tip" style="margin-top:18px;border:3px solid ${s.col}"><h3>Level 1 final test</h3><p class="note">${testDesc()[sk]}</p>${S.tests[sk] ? `<p><b>Best: ${S.tests[sk].best}%</b>${S.tests[sk].passed ? " · Passed" : ""}</p>` : ""}<button class="btn wide" data-test="${sk}">${passed(sk) ? "Retake test" : "Take the test"}</button></div>`);
 }
-const testDesc = {
-  vocab: "16 questions from all four stations. 12 need you to type the Spanish. Pass: 70% overall and 50% on typed answers.",
-  grammar: "15 questions: conjugate verbs inside sentences, choose the right form, and build sentences. Pass: 70%.",
+const testDesc = () => ({
+  vocab: `16 questions from all four stations. 12 need you to type the ${T.lang}. Pass: 70% overall and 50% on typed answers.`,
+  grammar: "15 questions: put verbs in the right form inside sentences, choose the right word, and build sentences. Pass: 70%.",
   listening: "14 questions: write what you hear, fill the gaps and understand meaning. Pass: 70% overall and 50% on typed answers.",
-  reading: "A new text you haven't seen, then 10 questions, four answered in Spanish. Pass: 70%.",
+  reading: `A new text you haven't seen, then 10 questions, four answered in ${T.lang}. Pass: 70%.`,
   writing: "Two short pieces, marked by Claude for grammar and content out of 10 each. Pass: 70%.",
-  real: "10 moments from real Madrid situations. Most need you to type or say your reply. Pass: 70% overall and 50% on typed replies."
-};
+  real: `10 moments from real ${T.city} situations. Most need you to type or say your reply. Pass: 70% overall and 50% on typed replies.`
+});
 
-const COMMON = { y: "and", de: "of / from", del: "of the", en: "in / on / at", el: "the", la: "the", los: "the", las: "the", un: "a", una: "a", es: "is", son: "are", soy: "I am", eres: "you are", mi: "my", mis: "my", su: "his / her", sus: "his / her", con: "with", a: "to / at", al: "to the", que: "that / than", pero: "but", no: "no / not", muy: "very", mucho: "a lot", mucha: "a lot of", yo: "I", "tú": "you", me: "me / myself", te: "you", se: "himself / herself", le: "to him / to her", nos: "us", por: "for / by / through", para: "for / to", hay: "there is / there are", "está": "is (location / state)", tiene: "has", va: "goes", vamos: "we go", "qué": "what", "cómo": "how", "dónde": "where", "también": "also", "después": "afterwards", hasta: "until / as far as", ahora: "now", tan: "so", un: "a" };
+const COMMON = { es: { y: "and", de: "of / from", del: "of the", en: "in / on / at", el: "the", la: "the", los: "the", las: "the", un: "a", una: "a", es: "is", son: "are", soy: "I am", eres: "you are", mi: "my", mis: "my", su: "his / her", sus: "his / her", con: "with", a: "to / at", al: "to the", que: "that / than", pero: "but", no: "no / not", muy: "very", mucho: "a lot", mucha: "a lot of", yo: "I", "tú": "you", me: "me / myself", te: "you", se: "himself / herself", le: "to him / to her", nos: "us", por: "for / by / through", para: "for / to", hay: "there is / there are", "está": "is (location / state)", tiene: "has", va: "goes", vamos: "we go", "qué": "what", "cómo": "how", "dónde": "where", "también": "also", "después": "afterwards", hasta: "until / as far as", ahora: "now", tan: "so", un: "a" },
+  sv: { och: "and", i: "in", "på": "on / at", "är": "is / am / are", jag: "I", du: "you", han: "he", hon: "she", vi: "we", de: "they", det: "it / that", den: "it", en: "a / one", ett: "a / one", med: "with", till: "to", "från": "from", inte: "not", men: "but", att: "to / that", som: "who / that / as", "för": "for", om: "about / if", har: "has / have", min: "my", mitt: "my", mina: "my", din: "your", hans: "his", hennes: "her", hos: "at (someone's place)", "också": "also", nu: "now", mycket: "a lot / very", vad: "what", var: "where / was", hur: "how", "när": "when", sedan: "then / afterwards", varje: "every", lite: "a little", vill: "want / wants", kan: "can", ska: "will / shall", blir: "becomes / will be", "gör": "do / does", "går": "walk / go", "säger": "says", kronor: "crowns (money)", dag: "day", kafé: "café", choklad: "chocolate", minuter: "minutes", gröna: "green", linjen: "the line", stationen: "the station", hunden: "the dog", fram: "forward (rakt fram = straight on)", gamla: "old (Gamla stan = the Old Town)", stan: "the town", mmm: "mmm!", "mår": "feel(s) (hur mår du? = how are you?)", "gå": "walk / go (on foot)", gillar: "like(s)", tycker: "think(s) (tycker om = like)", finns: "there is / are (det finns)",
+    stockholm: "Stockholm", "göteborg": "Gothenburg", london: "London", liverpool: "Liverpool", elsa: "Elsa (a name)", elsas: "Elsa's", tom: "Tom (a name)", max: "Max (a name)", daniel: "Daniel (a name)", sara: "Sara (a name)", sixten: "Sixten (the dog's name)", kanelen: "the cinnamon (the café's name)",
+    stortorget: "Stortorget, the main square in Gamla stan", "götgatan": "Götgatan, a street on Södermalm", "södermalm": "Södermalm, an island in south Stockholm", swish: "Swish, the Swedish phone payment app", "t-centralen": "T-Centralen, the central underground station", vasamuseet: "the Vasa Museum", slussen: "Slussen, a station by the water", "djurgården": "Djurgården, an island of parks and museums", skansen: "Skansen, an open-air museum and zoo", drottninggatan: "Drottninggatan (Queen Street)", tunnelbana: "underground", "östermalm": "Östermalm, a district in Stockholm", "östermalms": "Östermalm's" } };
 /* ---------- question generators ---------- */
 const byU = (arr, uid, f = x => x.unit ?? x[0]) => uid ? arr.filter(x => f(x) === uid) : arr;
-function qWordType(w) { return { t: "type", head: "Write this in Spanish", q: w.en, answers: [w.es, ...w.alt, w.es.replace(/^(el|la|los|las) /, "")], item: w.id, prod: true, say: w.es }; }
+function qWordType(w) { return { t: "type", head: `Write this in ${T.lang}`, q: w.en, answers: [w.es, ...w.alt, w.es.replace(T.art, "")], item: w.id, prod: true, say: w.es }; }
 function qWordMC(w, pool) { const o = shuffle([w, ...pick(pool.filter(x => x.id !== w.id), 3)]); return { t: "mc", head: "What does this mean?", q: w.es, opts: o.map(x => x.en), a: o.indexOf(w), item: w.id, say: w.es }; }
 function qWordListen(w) { return { t: "type", head: "Type the word you hear", audio: w.es, answers: [w.es, ...w.alt], item: w.id, prod: true }; }
-function qConj(c) { const [v, p, s, en] = c, f = C.VERBS[v].f[p]; return { t: "type", head: `Conjugate ${v} (${C.PERSONS[p]})`, q: s, en, answers: [f, f.replace(/^(me|te|se|nos|os) /, "")], item: "c:" + v + ":" + p, prod: true, full: s.replace("___", f) }; }
+function qConj(c) { const [v, p, s, en] = c, f = C.VERBS[v].f[p], F = s.startsWith("___") ? f[0].toUpperCase() + f.slice(1) : f; return { t: "type", head: `${T.conj} ${v} (${C.PERSONS[p]})`, q: s, en, answers: [F, f.replace(/^(me|te|se|nos|os) /, "")], item: "c:" + v + ":" + p, prod: true, full: s.replace("___", F) }; }
 function qGram(g) { const [, s, o, a, why] = g, sh = shuffle(o.map((x, i) => [x, i])); return { t: "mc", head: "Choose the right word", q: s, opts: sh.map(x => x[0]), a: sh.findIndex(x => x[1] === a), why, full: s.replace("___", o[a]) }; }
 function qBuild(b) { const [, en, tiles, extra] = b; return { t: "build", head: "Build the sentence", q: en, tiles, extra, prod: true, full: tiles.join(" ") }; }
 function qDict(l) { return { t: "type", head: "Write what you hear", audio: l[1], answers: [l[1]], prod: true, en: l[2], dict: true }; }
@@ -406,9 +422,9 @@ function runQs(qs, { title, test, onDone }) {
     if (q.en && !q.dict) body += `<p class="en">${esc(q.en)}</p>`;
     if (q.say && q.t === "mc") body += `<div style="margin:6px 0">${sayBtns(q.say, 1)}</div>`;
     if (q.t === "mc" || q.t === "tf") body += `<div class="opts">${(q.t === "tf" ? ["True", "False"] : q.opts).map((o, k) => `<button class="opt" data-o="${k}">${esc(o)}</button>`).join("")}</div>`;
-    if (q.t === "type") body += `<input class="inp" id="ans" autocomplete="off" autocapitalize="off" spellcheck="false" lang="es" placeholder="Type in Spanish">
-      <div class="accents">${["á", "é", "í", "ó", "ú", "ñ", "ü", "¿", "¡"].map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div>
-      <p class="note">On iPhone you can answer by voice: tap the microphone on a Spanish keyboard.</p>`;
+    if (q.t === "type") body += `<input class="inp" id="ans" autocomplete="off" autocapitalize="off" spellcheck="false" lang="${cur}" placeholder="Type in ${T.lang}">
+      <div class="accents">${T.chips.map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div>
+      <p class="note">On iPhone you can answer by voice: tap the microphone on a ${T.lang} keyboard.</p>`;
     if (q.t === "build") { q._tiles = shuffle([...q.tiles, ...q.extra]); body += `<div class="slot tiles" id="slot"></div><div class="tiles" id="bank">${q._tiles.map((t, k) => `<button class="tile" data-t="${k}">${esc(t)}</button>`).join("")}</div>`; }
     body += `<div id="fbw"><button class="btn wide" id="chk" style="margin-top:14px" ${q.t === "type" ? "" : "disabled"}>Check</button></div>`;
     open(title, body, i / qs.length * 100);
@@ -439,7 +455,7 @@ function runQs(qs, { title, test, onDone }) {
       if (q.item) grade(q.item, ok ? (tries ? 1 : 2) : 0);
       answers.push({ q: q.q || q.audio, ok, correct });
       const say2 = q.full || (q.t === "type" ? q.answers[0] : q.say) || q.audio;
-      $("#fbw").innerHTML = `<div class="fb ${ok ? "good" : "bad"} pop"><h3>${ok ? pick(["¡Muy bien!", "¡Perfecto!", "¡Genial!", "¡Eso es!"], 1)[0] : "Not this time"}</h3>
+      $("#fbw").innerHTML = `<div class="fb ${ok ? "good" : "bad"} pop"><h3>${ok ? pick(T.praise, 1)[0] : "Not this time"}</h3>
         ${!ok ? `<p>Answer: <b>${esc(correct)}</b></p>` : ""}${note ? `<p>${note}</p>` : ""}${q.why && !ok ? `<p>${esc(q.why)}</p>` : ""}${q.dict && q.en ? `<p class="note">${esc(q.en)}</p>` : ""}
         <div style="display:flex;gap:10px;align-items:center">${say2 ? sayBtns(say2, 1) : ""}<button class="btn wide ${ok ? "ok" : ""}" id="nx">Continue</button></div></div>`;
       $("#nx").onclick = () => { i++; show(); }; $("#nx").focus();
@@ -453,7 +469,7 @@ function runQs(qs, { title, test, onDone }) {
     onDone && onDone({ pct, ppct, pass });
     open(title, `<div class="result"><p class="q-head">${test ? "Test result" : "Practice complete"}</p><div class="big pop">${pct}%</div>
       <p><b>${right} of ${qs.length} correct</b>${prodN ? ` · typed answers ${ppct}%` : ""}</p>
-      ${test ? `<h2 style="margin:14px 0;color:${pass ? "var(--ok)" : "var(--bad)"}">${pass ? "¡Aprobado! Test passed." : "Not yet. You need 70% overall and 50% on typed answers."}</h2>` : ""}
+      ${test ? `<h2 style="margin:14px 0;color:${pass ? "var(--ok)" : "var(--bad)"}">${pass ? esc(T.pass) : "Not yet. You need 70% overall and 50% on typed answers."}</h2>` : ""}
       <p class="note">+${xp} XP</p></div>
       ${answers.some(a => !a.ok) ? `<div class="tip"><h3>Go over these</h3>${answers.filter(a => !a.ok).map(a => `<p>${esc(a.q || "")}<br><b>${esc(a.correct)}</b></p>`).join("")}</div>` : ""}
       <button class="btn wide" data-act="close">Done</button>`, 100);
@@ -471,7 +487,7 @@ function run(a, uid) {
   if (a === "real") return scene(C.SCENES.find(s => s.unit === uid), uid);
   if (a === "writing") return writing(C.WRITING.find(w => w.unit === uid), uid);
 }
-function table(v) { return `<table>${C.VERBS[v].f.map((f, p) => `<tr><td>${C.PERSONS[p]}</td><td>${esc(f)}</td><td style="width:52px">${sayBtns(f, 1)}</td></tr>`).join("")}</table>`; }
+function table(v) { return `<table>${C.VERBS[v].f.map((f, p) => `<tr><td>${C.PERSONS[p]}</td><td>${f === "—" ? '<span class="note">not used</span>' : esc(f)}</td><td style="width:52px">${f === "—" ? "" : sayBtns(f, 1)}</td></tr>`).join("")}</table>`; }
 function tipView(tips, next) {
   open("Grammar", tips.map(t => `<div class="tip"><h3>${esc(t.title)}</h3><p>${t.body}</p>${t.table ? `<p class="note"><b>${t.table}</b>: ${esc(C.VERBS[t.table].en)}</p>${table(t.table)}` : ""}${t.ex.map(e => `<p style="display:flex;gap:10px;align-items:center">${sayBtns(e, 1)}<i>${esc(e)}</i></p>`).join("")}</div>`).join("") + (next ? `<button class="btn wide" id="go">Start practice</button>` : ""));
   if (next) $("#go").onclick = next;
@@ -485,7 +501,7 @@ function flashcards(list) {
     if (i >= list.length) { addXP(5 + flips); return open("Flashcards", `<div class="result"><div class="big pop">${list.length}</div><p><b>cards reviewed</b></p><p class="note">Cards you found hard come back sooner.</p></div><button class="btn wide" data-act="close">Done</button>`, 100); }
     const w = list[i], rev = Math.random() < .5;
     open("Flashcards", `<p class="q-head">Tap the card to flip it · ${i + 1} of ${list.length}</p>
-     <div class="card3"><div class="flip" id="fc"><div class="face"><small>${rev ? "English" : "Español"}</small><b>${esc(rev ? w.en : w.es)}</b><small>${esc(unitOf(w.unit).name)}</small></div><div class="face back"><small>${rev ? "Español" : "English"}</small><b>${esc(rev ? w.es : w.en)}</b></div></div></div>
+     <div class="card3"><div class="flip" id="fc"><div class="face"><small>${rev ? "English" : T.native}</small><b>${esc(rev ? w.en : w.es)}</b><small>${esc(unitOf(w.unit).name)}</small></div><div class="face back"><small>${rev ? T.native : "English"}</small><b>${esc(rev ? w.es : w.en)}</b></div></div></div>
      <div style="display:flex;justify-content:center;gap:10px;margin-bottom:14px">${sayBtns(w.es)}</div>
      <div class="grades" id="gr" style="visibility:hidden"><button class="btn ghost" data-g="0">Again<small>today</small></button><button class="btn ghost" data-g="1">Hard<small>soon</small></button><button class="btn blue" data-g="2">Good<small>later</small></button><button class="btn ok" data-g="3">Easy<small>much later</small></button></div>`, i / list.length * 100);
     const fc = $("#fc"); fc.onclick = () => { fc.classList.toggle("on"); $("#gr").style.visibility = "visible"; if (fc.classList.contains("on") && rev) say(w.es); };
@@ -506,7 +522,7 @@ function review() {
 function match() {
   const ws = pick(C.WORDS.filter(w => w.es.length < 18), 6); let sel = null, done = 0, miss = 0; const t0 = Date.now();
   const L = shuffle(ws.map(w => ["es", w])), R = shuffle(ws.map(w => ["en", w]));
-  open("Quick match", `<p class="q-head">Tap a Spanish word, then its meaning</p><p class="q" id="tm">0.0 s</p><div class="pairs"><div class="opts" style="margin:0">${L.map(([, w]) => `<button class="opt" data-m="${esc(w.id)}" data-s="es">${esc(w.es)}</button>`).join("")}</div><div class="opts" style="margin:0">${R.map(([, w]) => `<button class="opt" data-m="${esc(w.id)}" data-s="en">${esc(w.en)}</button>`).join("")}</div></div>`);
+  open("Quick match", `<p class="q-head">Tap a ${T.lang} word, then its meaning</p><p class="q" id="tm">0.0 s</p><div class="pairs"><div class="opts" style="margin:0">${L.map(([, w]) => `<button class="opt" data-m="${esc(w.id)}" data-s="es">${esc(w.es)}</button>`).join("")}</div><div class="opts" style="margin:0">${R.map(([, w]) => `<button class="opt" data-m="${esc(w.id)}" data-s="en">${esc(w.en)}</button>`).join("")}</div></div>`);
   const tick = setInterval(() => { const el = $("#tm"); if (!el) return clearInterval(tick); el.textContent = ((Date.now() - t0) / 1000).toFixed(1) + " s"; }, 100);
   onClose = () => clearInterval(tick);
   ov.querySelector(".pairs").onclick = e => {
@@ -539,8 +555,8 @@ async function shadow() {
     const l = items[i];
     open("Speak it back", `<p class="q-head">1. Listen  2. Say it out loud  3. Check</p><div style="display:flex;gap:10px;margin:8px 0 14px">${sayBtns(l[1])}</div>
      <p class="q" id="txt" style="filter:blur(7px)">${esc(l[1])}</p><p class="en">${esc(l[2])}</p>
-     <input class="inp" id="ans" lang="es" placeholder="Say it with the keyboard microphone, or type" autocomplete="off">
-     ${d ? `<button class="btn blue" id="mic" style="margin-top:10px">Speak</button>` : `<p class="note">Tip: tap the microphone on your iPhone's Spanish keyboard, then speak. What it writes shows how clear you were.</p>`}
+     <input class="inp" id="ans" lang="${cur}" placeholder="Say it with the keyboard microphone, or type" autocomplete="off">
+     ${d ? `<button class="btn blue" id="mic" style="margin-top:10px">Speak</button>` : `<p class="note">Tip: tap the microphone on your iPhone's ${T.lang} keyboard, then speak. What it writes shows how clear you were.</p>`}
      <div id="fbw"><button class="btn wide" id="chk" style="margin-top:14px">Check</button></div>`, i / items.length * 100);
     say(l[1]);
     if (d) $("#mic").onclick = () => { const inp = $("#ans"); inp.value = ""; d.onFinal(({ text }) => { inp.value += (inp.value ? " " : "") + text; }); d.start().catch(() => toast("Microphone not available")); setTimeout(() => d.stop().catch(() => {}), 6000); };
@@ -549,7 +565,7 @@ async function shadow() {
       const said = $("#ans").value; const target = norm(l[1]).split(" "), got = strip(norm(said)).split(" ");
       const hit = target.filter(w => got.includes(strip(w))).length, p = said ? Math.round(hit / target.length * 100) : null;
       if (p >= 80) good++;
-      $("#fbw").innerHTML = `<div class="fb ${p >= 80 ? "good" : p == null ? "" : "bad"} pop"><h3>${p == null ? "Compare with the model" : p >= 80 ? "¡Muy claro! " + p + "% match" : p + "% match. Listen and try again"}</h3><p>${target.map(w => `<span style="color:${got.includes(strip(w)) ? "var(--ok)" : "var(--bad)"};font-weight:800">${esc(w)}</span>`).join(" ")}</p>
+      $("#fbw").innerHTML = `<div class="fb ${p >= 80 ? "good" : p == null ? "" : "bad"} pop"><h3>${p == null ? "Compare with the model" : p >= 80 ? T.clear + " " + p + "% match" : p + "% match. Listen and try again"}</h3><p>${target.map(w => `<span style="color:${got.includes(strip(w)) ? "var(--ok)" : "var(--bad)"};font-weight:800">${esc(w)}</span>`).join(" ")}</p>
        <div style="display:flex;gap:10px">${sayBtns(l[1], 1)}<button class="btn ghost" id="again">Again</button><button class="btn wide ok" id="nx">Next</button></div></div>`;
       $("#again").onclick = show; $("#nx").onclick = () => { i++; show(); };
     };
@@ -570,11 +586,13 @@ function readStory(st, uid, test) {
     const w = e.target.closest(".w"); if (!w) return;
     ov.querySelectorAll(".w.on").forEach(x => x.classList.remove("on")); w.classList.add("on");
     const k = w.dataset.w, two = norm((w.textContent + " " + (w.nextSibling?.nextSibling?.textContent || "")));
-    const hit = words.get(two) || words.get(k) || COMMON[k] || C.WORDS.find(x => strip(norm(x.es.replace(/^(el|la|los|las) /, ""))) === strip(k))?.en;
-    gl.textContent = w.textContent + ": " + (hit || "…"); say(w.textContent);
-    if (!hit) { gl.textContent = w.textContent + ": asking Claude…"; try { const r = await askClaude(`Give the English meaning of the Spanish word "${k}" as used in this sentence: "${w.parentElement.textContent}". Reply only JSON: {"en":"short meaning"}`, "quick"); gl.textContent = w.textContent + ": " + r.en; words.set(k, r.en); } catch (er) { gl.textContent = w.textContent + ": not in the glossary yet."; } }
+    const vf = Object.entries(C.VERBS).find(([, x]) => x.f.includes(k));
+    const hit = words.get(two) || words.get(k) || COMMON[cur][k] || (vf && `${vf[1].en} (${vf[0]})`) || C.WORDS.find(x => strip(norm(x.es.replace(T.art, ""))) === strip(k))?.en;
+    const wt = w.textContent.replace(/[.,!?;:”“"»«)]+$/, "").replace(/^[”“"«(]+/, "");
+    gl.textContent = wt + ": " + (hit || "…"); say(wt);
+    if (!hit) { gl.textContent = wt + ": asking Claude…"; try { const r = await askClaude(`Give the English meaning of the ${T.lang} word "${k}" as used in this sentence: "${w.parentElement.textContent}". Reply only JSON: {"en":"short meaning"}`, "quick"); gl.textContent = wt + ": " + r.en; words.set(k, r.en); } catch (er) { gl.textContent = wt + ": not in the glossary yet."; } }
   };
-  $("#qq").onclick = () => runQs(st.qs.map(([t, q, o, a]) => t === "tf" ? { t: "tf", head: "True or false?", q, a: o } : t === "type" ? { t: "type", head: "Answer in Spanish", q, answers: o, prod: true } : (() => { const sh = shuffle(o.map((x, i) => [x, i])); return { t: "mc", head: st.title, q, opts: sh.map(x => x[0]), a: sh.findIndex(x => x[1] === a) }; })()), { title: st.title, test, onDone: test ? r => saveTest("reading", r) : () => markDone(uid, "reading") });
+  $("#qq").onclick = () => runQs(st.qs.map(([t, q, o, a]) => t === "tf" ? { t: "tf", head: "True or false?", q, a: o } : t === "type" ? { t: "type", head: `Answer in ${T.lang}`, q, answers: o, prod: true } : (() => { const sh = shuffle(o.map((x, i) => [x, i])); return { t: "mc", head: st.title, q, opts: sh.map(x => x[0]), a: sh.findIndex(x => x[1] === a) }; })()), { title: st.title, test, onDone: test ? r => saveTest("reading", r) : () => markDone(uid, "reading") });
 }
 
 function scene(sc, uid, test) {
@@ -584,7 +602,7 @@ function scene(sc, uid, test) {
     ov.scrollTop = ov.scrollHeight;
   };
   const step = () => {
-    if (k >= sc.steps.length) { addXP(15 + ok * 3); markDone(uid, "real"); log.push(`<div class="msg them">¡Hasta pronto! <small>See you soon!</small></div>`); return draw(`<div class="result"><div class="big pop">${ok}/${sc.steps.length}</div><p><b>replies right first time</b></p></div><button class="btn wide" data-act="chat">Now chat freely with Claude</button><br><br><button class="btn ghost wide" data-act="close">Done</button>`); }
+    if (k >= sc.steps.length) { addXP(15 + ok * 3); markDone(uid, "real"); log.push(`<div class="msg them">${esc(T.bye[0])} <small>${esc(T.bye[1])}</small></div>`); return draw(`<div class="result"><div class="big pop">${ok}/${sc.steps.length}</div><p><b>replies right first time</b></p></div><button class="btn wide" data-act="chat">Now chat freely with Claude</button><br><br><button class="btn ghost wide" data-act="close">Done</button>`); }
     const s = sc.steps[k]; tries = 0;
     log.push(`<div class="msg them"><b>${esc(sc.who)}:</b> ${esc(s.npc)} <button class="say sm" data-say="${esc(s.npc)}" aria-label="Play" style="float:right;margin-left:6px">${ICON.speaker}</button><small>${esc(s.en)}</small></div>`);
     say(s.npc);
@@ -595,7 +613,7 @@ function scene(sc, uid, test) {
         if (good) { if (!tries) ok++; log.push(`<div class="msg me">${esc(t)}</div>`); k++; step(); }
         else { tries++; b.classList.add("wrong"); b.disabled = true; toast(why); } };
     } else {
-      draw(`<input class="inp" id="ans" lang="es" placeholder="${esc(s.type.hint)}" autocomplete="off"><div class="accents">${["á", "é", "í", "ó", "ú", "ñ", "¿", "¡"].map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div><button class="btn wide" id="send">Reply</button><p class="note" style="margin-top:8px">You can tap the microphone on your keyboard and say it.</p>`);
+      draw(`<input class="inp" id="ans" lang="${cur}" placeholder="${esc(s.type.hint)}" autocomplete="off"><div class="accents">${T.chips.map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div><button class="btn wide" id="send">Reply</button><p class="note" style="margin-top:8px">You can tap the microphone on your keyboard and say it.</p>`);
       ov.querySelectorAll("[data-ch]").forEach(b => b.onclick = () => { $("#ans").value += b.dataset.ch; $("#ans").focus(); });
       const send = () => { const v = $("#ans").value.trim(); if (!v) return; const x = strip(norm(v)) + " ";
         const good = s.type.keys.every(group => group.some(kw => x.includes(strip(norm(kw))) || x.includes(strip(kw))));
@@ -610,11 +628,11 @@ function scene(sc, uid, test) {
 async function chat() {
   const s = await cap("sample");
   const hist = [], log = [];
-  const persona = "You are Carmen, a friendly 28-year-old from Madrid chatting with an English-speaking learner at CEFR A1 level, in a café in Malasaña. Speak only simple present-tense Spanish (A1), short sentences, max 2 sentences per turn, and always end with an easy question. Topics: names, origin, food and drink, Madrid places, family, weekend. If the learner's last message has a Spanish mistake, give a short correction in English. Reply ONLY with JSON: {\"es\":\"your Spanish reply\",\"en\":\"English translation\",\"fix\":\"correction of their message in English with the corrected Spanish, or empty string if it was fine\"}";
+  const P = T.chat, persona = P.persona;
   const draw = (busy) => {
-    open("Chat with Carmen", `<p class="setting">You're having a coffee with Carmen in Malasaña. Write in Spanish. She keeps it simple and corrects you gently.</p>
+    open("Chat with " + P.name, `<p class="setting">${esc(P.setting)}</p>
      <div class="chat">${log.join("") || ""}</div>
-     ${s ? `<input class="inp" id="ans" lang="es" placeholder="Escribe en español…" autocomplete="off" ${busy ? "disabled" : ""}><div style="display:flex;gap:8px;margin-top:8px"><button class="btn wide" id="send" ${busy ? "disabled" : ""}>${busy ? '<span class="spin"></span> Carmen is typing' : "Send"}</button></div>`
+     ${s ? `<input class="inp" id="ans" lang="${cur}" placeholder="${esc(T.chatPh)}" autocomplete="off" ${busy ? "disabled" : ""}><div style="display:flex;gap:8px;margin-top:8px"><button class="btn wide" id="send" ${busy ? "disabled" : ""}>${busy ? `<span class="spin"></span> ${esc(P.name)} is typing` : "Send"}</button></div>`
        : `<div class="tip"><h3>Claude isn't available here</h3><p>Free chat needs Claude, which works when this app is opened inside Claude while signed in. The scripted conversations still work everywhere.</p></div>`}`);
     ov.scrollTop = ov.scrollHeight;
     if (s && !busy) { const send = () => { const v = $("#ans").value.trim(); if (v) turn(v); }; $("#send").onclick = send; $("#ans").onkeydown = e => { if (e.key === "Enter") send(); }; }
@@ -623,33 +641,33 @@ async function chat() {
     if (v) { log.push(`<div class="msg me">${esc(v)}</div>`); hist.push({ role: "user", content: v }); }
     draw(true);
     try {
-      const input = hist.length ? [{ role: "user", content: persona + "\n\nConversation so far (learner = user, you = assistant). Reply to the learner's last message.\n" + hist.map(h => (h.role === "user" ? "Learner: " : "Carmen: ") + h.content).join("\n") }] : persona + "\n\nStart the conversation with a greeting and a question about the learner's name.";
+      const input = hist.length ? [{ role: "user", content: persona + "\n\nConversation so far (learner = user, you = assistant). Reply to the learner's last message.\n" + hist.map(h => (h.role === "user" ? "Learner: " : P.name + ": ") + h.content).join("\n") }] : persona + "\n\nStart the conversation with a greeting and a question about the learner's name.";
       const r = await askClaude(input, "quick");
       if (r.fix && log.length) log[log.length - 1] = log[log.length - 1].replace("</div>", `<span class="fix">${esc(r.fix)}</span></div>`);
       log.push(`<div class="msg them">${esc(r.es)} <button class="say sm" data-say="${esc(r.es)}" aria-label="Play" style="float:right;margin-left:6px">${ICON.speaker}</button><small>${esc(r.en)}</small></div>`);
       hist.push({ role: "assistant", content: r.es });
       addXP(3); say(r.es);
-    } catch (e) { log.push(`<div class="msg them">${e?.code === "rate_limited" ? "Carmen needs a short break. Try again in a minute." : "Sorry, that didn't go through. Try sending again."}</div>`); }
+    } catch (e) { log.push(`<div class="msg them">${e?.code === "rate_limited" ? P.name + " needs a short break. Try again in a minute." : "Sorry, that didn't go through. Try sending again."}</div>`); }
     draw(false);
   };
   if (s) turn(); else draw(false);
 }
 
 async function markWriting(w, text) {
-  return askClaude(`You are a kind but exact Spanish teacher marking a CEFR A1 learner (English speaker, learning Spain Spanish).
+  return askClaude(`You are ${T.teacher}.
 Task: "${w.prompt}" Must include: ${w.need.join(", ")}.
 Learner's answer: """${text}"""
-Mark grammar (0-5: verb conjugation, gender/agreement, word order, spelling and accents) and content (0-5: does it do the task, all parts covered, enough sentences). Do not mark down for missing advanced grammar.
+Mark grammar (0-5: ${T.criteria}) and content (0-5: does it do the task, all parts covered, enough sentences). Do not mark down for missing advanced grammar.
 For each error, give a hint that helps them self-correct WITHOUT giving the answer, plus the fix.
-Reply ONLY with JSON: {"grammar":n,"content":n,"praise":"one specific thing done well","errors":[{"wrong":"exact text from their answer","hint":"English hint","fix":"corrected Spanish"}],"corrected":"full corrected version","next":"one tip to improve"}`);
+Reply ONLY with JSON: {"grammar":n,"content":n,"praise":"one specific thing done well","errors":[{"wrong":"exact text from their answer","hint":"English hint","fix":"corrected ${T.lang}"}],"corrected":"full corrected version","next":"one tip to improve"}`);
 }
 async function writing(w, uid, test, done) {
   const s = await cap("sample");
   let attempt = 0;
   open("Writing", `<p class="kind">${esc(unitOf(w.unit).name)}</p><h2>${esc(w.title)}</h2><p style="margin-top:8px">${esc(w.prompt)}</p>
    <p class="note">Include: ${w.need.map(esc).join(" · ")}</p>
-   <textarea class="inp" id="wr" lang="es" placeholder="Escribe aquí…"></textarea>
-   <div class="accents">${["á", "é", "í", "ó", "ú", "ñ", "¿", "¡"].map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div>
+   <textarea class="inp" id="wr" lang="${cur}" placeholder="${esc(T.writeHere)}"></textarea>
+   <div class="accents">${T.chips.map(c => `<button class="chip" data-ch="${c}">${c}</button>`).join("")}</div>
    <div id="wfb"></div>
    <button class="btn wide" id="mk">${s ? "Mark my writing" : "Compare with a model answer"}</button>
    ${s ? "" : `<p class="note" style="margin-top:8px">Marking by Claude works when this app is opened inside Claude while signed in.</p>`}`);
@@ -664,7 +682,7 @@ async function writing(w, uid, test, done) {
       const showFix = attempt > 1 || test;
       $("#wfb").innerHTML = `<div class="tip pop"><div style="display:flex;gap:16px;align-items:baseline"><span class="big" style="font-size:56px">${sc}/10</span><span><b>Grammar ${+r.grammar}/5</b><br><b>Content ${+r.content}/5</b></span></div>
         <p style="color:var(--ok);font-weight:800">${esc(r.praise)}</p>
-        ${(r.errors || []).length ? `<h3 style="margin:10px 0 6px">${showFix ? "Corrections" : "Find and fix these"}</h3>${r.errors.map(e => `<p><span style="text-decoration:line-through;color:var(--bad)">${esc(e.wrong)}</span> · ${esc(e.hint)}${showFix ? `<br><b style="color:var(--ok)">${esc(e.fix)}</b>` : ""}</p>`).join("")}` : "<p><b>No mistakes found. ¡Excelente!</b></p>"}
+        ${(r.errors || []).length ? `<h3 style="margin:10px 0 6px">${showFix ? "Corrections" : "Find and fix these"}</h3>${r.errors.map(e => `<p><span style="text-decoration:line-through;color:var(--bad)">${esc(e.wrong)}</span> · ${esc(e.hint)}${showFix ? `<br><b style="color:var(--ok)">${esc(e.fix)}</b>` : ""}</p>`).join("")}` : `<p><b>No mistakes found. ${esc(T.excellent)}</b></p>`}
         ${showFix ? `<h3 style="margin:10px 0 6px">Corrected version</h3><p style="display:flex;gap:10px;align-items:center">${sayBtns(r.corrected || "", 1)}<i>${esc(r.corrected)}</i></p>` : ""}
         <p class="note">${esc(r.next)}</p></div>`;
       addXP(10 + sc * 2); markDone(uid, "writing");
@@ -678,7 +696,7 @@ async function writing(w, uid, test, done) {
 function saveTest(sk, r) {
   const t = S.tests[sk] || { best: 0, tries: 0, passed: false };
   t.tries++; t.best = Math.max(t.best, r.pct); t.passed = t.passed || r.pass; S.tests[sk] = t; save();
-  if (allPassed()) toast("¡Enhorabuena! Barcelona is unlocked.");
+  if (allPassed()) toast(T.congrats);
 }
 function startTest(sk) {
   const T = "Level 1 test", done = r => saveTest(sk, r);
@@ -695,7 +713,7 @@ function startTest(sk) {
     const ps = pick(C.WRITING, 2), scores = [];
     const next = () => {
       if (scores.length === 2) { const pct = Math.round((scores[0] + scores[1]) / 20 * 100), pass = pct >= 70; saveTest("writing", { pct, pass }); addXP(pass ? 50 : 15);
-        return open(T, `<div class="result"><div class="big pop">${pct}%</div><h2 style="margin:14px 0;color:${pass ? "var(--ok)" : "var(--bad)"}">${pass ? "¡Aprobado! Test passed." : "Not yet. You need 70%."}</h2></div><button class="btn wide" data-act="close">Done</button>`, 100); }
+        return open(T, `<div class="result"><div class="big pop">${pct}%</div><h2 style="margin:14px 0;color:${pass ? "var(--ok)" : "var(--bad)"}">${pass ? esc(T.pass) : "Not yet. You need 70%."}</h2></div><button class="btn wide" data-act="close">Done</button>`, 100); }
       writing(ps[scores.length], null, 1, sc => { if (sc == null) { toast("The writing test needs Claude to mark it."); return; } $("#mk").outerHTML = `<button class="btn wide" id="wn">${scores.length ? "See result" : "Next piece"}</button>`; scores.push(sc); $("#wn").onclick = next; });
     };
     return next();
@@ -705,17 +723,17 @@ function startTest(sk) {
 /* ---------- global clicks ---------- */
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-unit],[data-skill],[data-run],[data-act],[data-test],[data-tip],[data-goal],[data-rate],[data-lang]"); if (!b) return;
-  if (b.dataset.lang) { S.lang = b.dataset.lang; save(); location.hash = "home"; render(); return toast(S.lang === "sv" ? "Bytt till svenska (preview)" : "Cambiado a español"); }
+  if (b.dataset.lang) { const id = b.dataset.lang; if (id !== cur) { switchCourse(id); location.hash = "home"; render(); } return toast(id === "sv" ? "Nu kör vi: svenska! 🇸🇪" : "¡Vamos con el español! 🇪🇸"); }
   if (b.dataset.unit) return unitMenu(b.dataset.unit);
   if (b.dataset.skill) return skillMenu(b.dataset.skill);
   if (b.dataset.run) return run(b.dataset.run, b.dataset.u);
   if (b.dataset.test) return startTest(b.dataset.test);
   if (b.dataset.tip) return tipView([C.TIPS[+b.dataset.tip]]);
   if (b.dataset.goal) { S.goal = +b.dataset.goal; save(); return render(); }
-  if (b.dataset.rate) { S.rate = +b.dataset.rate; save(); render(); return say("Hola, ¿qué tal?"); }
+  if (b.dataset.rate) { S.rate = +b.dataset.rate; save(); render(); return say(T.sample); }
   const a = b.dataset.act;
   if (a === "close") return close();
-  if (a === "bcn") return bcnPreview();
+  if (a === "bcn") return cur === "es" && bcnPreview();
   if (a === "review") return review();
   if (a === "flash") return flashcards();
   if (a === "match") return match();

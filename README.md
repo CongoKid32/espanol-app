@@ -3,7 +3,9 @@
 An interactive language-learning app for iPhone (and any browser), with levels themed on real cities.
 
 - **Spanish, Level 1: Madrid** (A1.1): four Metro "stations", six skills (vocabulary, grammar, listening, reading, writing, real-life conversations) and an unlock test for each skill.
-- **Swedish, Level 1: Stockholm** (A1.1): coming in the next update.
+- **Swedish, Level 1: Stockholm** (A1.1): four tunnelbana "stations" (Gamla stan, Fika på Söder, T-Centralen, Djurgården), the same six skills and unlock tests, with a blue-and-yellow Stockholm theme.
+
+Switch language with the **Language** tab at the bottom. Each language keeps its own progress.
 
 ## Install on iPhone
 
@@ -17,6 +19,7 @@ Claude marking of writing and the free chat work in the version opened inside Cl
 
 ## Credits
 
-- Photos from Wikimedia Commons under their own free licences; full list in the app under *Levels → Photo and voice credits* and in `data.js`.
-- Audio recorded with the open-source Kokoro voice model (Apache 2.0).
+- Photos from Wikimedia Commons under their own free licences; full list in the app under *Levels → Photo and voice credits* and in `data.js` and `data_sv.js`.
+- Spanish audio recorded with the open-source Kokoro voice model (Apache 2.0).
+- Swedish audio recorded with the open-source Piper text-to-speech engine and its NST Swedish voice (trained by KBLab on the CC0 NST speech database).
 - Lessons, stories and dialogues were written for this app.

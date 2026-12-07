@@ -329,3 +329,27 @@ window.BCN = {
       words: [["voy a visitar","I'm going to visit","🎟️"],["el edificio","the building","🏛️"],["azul","blue","🔵"],["verde","green","🟢"],["precioso","beautiful","✨"],["la entrada","the ticket / entrance","🚪"]] }
   ]
 };
+
+/* Everything in the app that is specific to this language and country */
+window.COURSE.EMO = window.EMO;
+window.COURSE.PHOTOS = window.PHOTOS;
+window.COURSE.T = {
+  id: "es", key: "espanol-madrid-v1", doc: "progress",
+  logo: "Español · Madrid", lang: "Spanish", voice: "es-ES", city: "Madrid",
+  plaque: ["Nivel 1 · Madrid", "A1.1 · Línea 1"], heroAlt: "Puerta de Alcalá, Madrid", flagLabel: "The seven stars of the Madrid flag",
+  welcome: "¡Bienvenido a Madrid!", welcomeSub: "Your first stop on the Spanish line: four stations, six skills, one unlock test each.",
+  line: "Línea 1: your stations", next: "Barcelona", preview: true, station: "Estación",
+  skills: { vocab: "Vocabulario", grammar: "Gramática", listening: "Escuchar", reading: "Leer", writing: "Escribir", real: "La vida real" },
+  realSub: "Conversations in Madrid",
+  praise: ["¡Muy bien!", "¡Perfecto!", "¡Genial!", "¡Eso es!"], pass: "¡Aprobado! Test passed.", congrats: "¡Enhorabuena! Barcelona is unlocked.",
+  chips: ["á", "é", "í", "ó", "ú", "ñ", "ü", "¿", "¡"], art: /^(el|la|los|las) /,
+  gender: [[/^(el|los) /, "#1f4fa3", "el (masculine)"], [/^(la|las) /, "#c8102e", "la (feminine)"]], other: ["#f2a81d", "phrase or verb"],
+  words: "Palabras", native: "Español", clear: "¡Muy claro!", bye: ["¡Hasta pronto!", "See you soon!"], excellent: "¡Excelente!",
+  writeHere: "Escribe aquí…", chatPh: "Escribe en español…", heat: ["yo", "tú", "él", "nos.", "vos.", "ellos"], sample: "Hola, ¿qué tal?",
+  conj: "Conjugate",
+  voiceCredit: "Spanish audio recorded with the open-source Kokoro voice model (Apache 2.0).",
+  chat: { name: "Carmen", btn: "Free chat with a madrileño", setting: "You're having a coffee with Carmen in Malasaña. Write in Spanish. She keeps it simple and corrects you gently.",
+    persona: "You are Carmen, a friendly 28-year-old from Madrid chatting with an English-speaking learner at CEFR A1 level, in a café in Malasaña. Speak only simple present-tense Spanish (A1), short sentences, max 2 sentences per turn, and always end with an easy question. Topics: names, origin, food and drink, Madrid places, family, weekend. If the learner's last message has a Spanish mistake, give a short correction in English. Reply ONLY with JSON: {\"es\":\"your Spanish reply\",\"en\":\"English translation\",\"fix\":\"correction of their message in English with the corrected Spanish, or empty string if it was fine\"}" },
+  teacher: "a kind but exact Spanish teacher marking a CEFR A1 learner (English speaker, learning Spain Spanish)",
+  criteria: "verb conjugation, gender/agreement, word order, spelling and accents"
+};
