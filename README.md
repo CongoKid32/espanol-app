@@ -1,6 +1,6 @@
-# Español · Svenska
+# Rufus Languages
 
-An interactive language-learning app for iPhone (and any browser), with levels themed on real cities.
+Spanish and Swedish: an interactive language-learning app for iPhone (and any browser), with levels themed on real cities.
 
 - **Spanish, Level 1: Madrid** (A1.1): four Metro "stations", six skills (vocabulary, grammar, listening, reading, writing, real-life conversations) and an unlock test for each skill.
 - **Swedish, Level 1: Stockholm** (A1.1): four tunnelbana "stations" (Gamla stan, Fika på Söder, T-Centralen, Djurgården), the same six skills and unlock tests, with a blue-and-yellow Stockholm theme.

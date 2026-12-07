@@ -221,7 +221,7 @@ function render() {
   const r = route();
   const L = LANGS.find(x => x.id === cur) || LANGS[0];
   document.documentElement.dataset.course = L.id; document.documentElement.lang = L.id;
-  $(".logo").innerHTML = LOGO[L.id] + esc(T.logo);
+  $(".logo").innerHTML = LOGO[L.id] + `<span class="lt">Rufus Languages<small>${esc(T.logo)}</small></span>`;
   $("#tabs").innerHTML = TABS.map(([id, l]) => `<a class="tab" href="#${id}" ${r === id ? 'aria-current="page"' : ""}>${id === "lang" ? `<span class="fl">${L.flag}</span>` : ICON[id]}${id === "home" ? T.homeTab || l : l}</a>`).join("");
   $("#view").innerHTML = ({ home: viewHome, practise: viewPractise, progress: viewProgress, levels: viewLevels, lang: viewLang })[r]();
   window.scrollTo(0, 0);
