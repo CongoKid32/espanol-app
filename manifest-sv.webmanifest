@@ -1,0 +1,20 @@
+{
+ "name": "Rufus Languages",
+ "short_name": "Rufus Languages",
+ "start_url": "./index.html",
+ "display": "standalone",
+ "background_color": "#ffffff",
+ "theme_color": "#006aa7",
+ "icons": [
+  {
+   "src": "icon-180-sv.png",
+   "sizes": "180x180",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512-sv.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}

@@ -215,12 +215,20 @@ const LOGO = {
   es: '<svg class="rombo" viewBox="0 0 30 22" aria-hidden="true"><path d="M15 1 29 11 15 21 1 11Z" fill="#b0102b"/><rect x="5" y="8.5" width="20" height="5" fill="#1f4fa3"/></svg>',
   sv: '<svg class="rombo" viewBox="0 0 30 22" aria-hidden="true"><rect x="1" y="2" width="28" height="18" rx="3" fill="#006aa7"/><rect x="9" y="2" width="5" height="18" fill="#fecc00"/><rect x="1" y="8.5" width="28" height="5" fill="#fecc00"/></svg>'
 };
+/* The icon used when you tap Add to Home Screen, and the bar colour, follow the current language */
+const ICONSET = { es: ["icon-180.png", "manifest.webmanifest", "#b0102b"], sv: ["icon-180-sv.png", "manifest-sv.webmanifest", "#006aa7"] };
+function setIcons(id) {
+  const [icon, man, col] = ICONSET[id] || ICONSET.es;
+  document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute("href", icon);
+  document.querySelector('link[rel="manifest"]')?.setAttribute("href", man);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", col);
+}
 function route() { const h = location.hash.slice(1); return TABS.some(t => t[0] === h) ? h : "home"; }
 function render() {
   top();
   const r = route();
   const L = LANGS.find(x => x.id === cur) || LANGS[0];
-  document.documentElement.dataset.course = L.id; document.documentElement.lang = L.id;
+  document.documentElement.dataset.course = L.id; document.documentElement.lang = L.id; setIcons(L.id);
   $(".logo").innerHTML = LOGO[L.id] + `<span class="lt">Rufus Languages<small>${esc(T.logo)}</small></span>`;
   $("#tabs").innerHTML = TABS.map(([id, l]) => `<a class="tab" href="#${id}" ${r === id ? 'aria-current="page"' : ""}>${id === "lang" ? `<span class="fl">${L.flag}</span>` : ICON[id]}${id === "home" ? T.homeTab || l : l}</a>`).join("");
   $("#view").innerHTML = ({ home: viewHome, practise: viewPractise, progress: viewProgress, levels: viewLevels, lang: viewLang })[r]();
