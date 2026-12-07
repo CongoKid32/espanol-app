@@ -89,7 +89,7 @@ function switchCourse(id) {
   if (saveT) { clearTimeout(saveT); saveT = null; pushCloud(); }
   cur = id; C = ALL[id]; T = C.T; PH = C.PHOTOS || {};
   try { localStorage.setItem(LKEY, id); } catch (e) {}
-  skillNames(); loadState(); findVoice(); connectCloud();
+  skillNames(); loadState(); findVoice(); loadPack(id); connectCloud();
 }
 
 /* ---------- spaced repetition (Leitner boxes with expanding intervals, like Babbel's 1-4-7-14-60 days) ---------- */
@@ -138,6 +138,21 @@ let ttsCap = null; cap("tts").then(t => ttsCap = t);
 let voiceEs = null, seq = [], seqSlow = false;
 function findVoice() { try { const vs = speechSynthesis.getVoices(), V = T.voice; voiceEs = vs.find(v => v.lang === V || v.lang === V.replace("-", "_")) || vs.find(v => v.lang?.startsWith(V.slice(0, 2))) || null; } catch (e) {} }
 try { findVoice(); speechSynthesis.onvoiceschanged = findVoice; } catch (e) {}
+/* A language can keep its clips in one pack file (Swedish does): it loads once, then each clip plays from memory */
+const PACKS = {};
+function loadPack(lang) {
+  const P = { sv: window.AUDIO_SV_PACK }[lang]; if (!P || PACKS[lang]) return;
+  const pk = PACKS[lang] = { idx: P.idx, buf: null, urls: {} };
+  fetch(P.file).then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(b => { pk.buf = b; }).catch(() => { delete PACKS[lang]; });
+}
+function clipUrl(id) {
+  const pk = PACKS[cur];
+  if (!pk || !pk.idx[id]) return (cur === "sv" ? null : "audio/" + id + ".mp3");
+  if (!pk.buf) return null;
+  if (!pk.urls[id]) { const [o, n] = pk.idx[id]; pk.urls[id] = URL.createObjectURL(new Blob([pk.buf.slice(o, o + n)], { type: "audio/mpeg" })); }
+  return pk.urls[id];
+}
+loadPack(cur);
 const clip = t => { const A = AUDS[cur] || {}; t = String(t).trim(); return A[t] || A[t.charAt(0).toLowerCase() + t.slice(1)] || A[t.charAt(0).toUpperCase() + t.slice(1)]; };
 function synth(text, rate) {
   if (ttsCap) { ttsCap.speak(text, { language: T.voice, rate: Math.max(0.7, Math.min(1.5, rate)) }).catch(() => phoneVoice(text, rate)); return; }
@@ -149,9 +164,9 @@ function phoneVoice(text, rate) {
 }
 function playNext() {
   const t = seq.shift(); if (t == null) return;
-  const id = clip(t), rate = (seqSlow ? 0.75 : 1) * (S.rate || 1);
-  if (!id) { synth(t, rate); return; }
-  player.src = "audio/" + id + ".mp3"; player.playbackRate = rate; player.defaultPlaybackRate = rate;
+  const id = clip(t), url = id && clipUrl(id), rate = (seqSlow ? 0.75 : 1) * (S.rate || 1);
+  if (!url) { if (id && cur === "sv") loadPack(cur); synth(t, rate); return; }
+  player.src = url; player.playbackRate = rate; player.defaultPlaybackRate = rate;
   try { player.preservesPitch = true; } catch (e) {}
   const p = player.play(); if (p && p.catch) p.catch(() => { seq = []; synth(t, rate); });
 }
