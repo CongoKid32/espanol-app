@@ -15,7 +15,7 @@ Switch language with the **Language** tab at the bottom. Each language keeps its
 
 Progress is saved on the phone. Use *Progress → Backup and restore* to copy it somewhere safe.
 
-Claude marking of writing and the free chat work in the version opened inside Claude. In the Home Screen version, writing shows a model answer to compare against instead.
+
 
 ## Credits
 
